@@ -8,8 +8,8 @@ use shared_types::{
 // Settlement contract for cross-border currency swaps through an admin-configured router.
 
 use soroban_sdk::{
-    contract, contracterror, contractimpl, contracttype, panic_with_error, Address, Env, IntoVal,
-    Symbol,
+    contract, contracterror, contractimpl, contracttype, panic_with_error, token, Address, Env,
+    IntoVal, Symbol,
 };
 
 #[contracttype]
@@ -132,6 +132,46 @@ impl SettlementContract {
     /// Get the pending administrator candidate, if any (Issue #258).
     pub fn get_pending_admin(env: Env) -> Option<Address> {
         env.storage().instance().get(&StorageKey::PendingAdmin)
+    }
+
+    /// Sweep any resting token balance held by the settlement contract to a
+    /// non-self recipient. Admin only (Issue #261).
+    ///
+    /// `SettlementContract` carries zero tracked liabilities outside an active
+    /// swap frame, so any positive balance is stray and can be recovered in
+    /// full. Returns `0` without transferring or emitting an event when the
+    /// balance is zero.
+    pub fn sweep_untracked_balance(
+        env: Env,
+        admin: Address,
+        token: Address,
+        recipient: Address,
+    ) -> i128 {
+        admin.require_auth();
+        if !is_admin(&env, &admin) {
+            panic_with_error!(&env, TrustchainError::Unauthorized);
+        }
+        if recipient == env.current_contract_address() {
+            panic_with_error!(&env, TrustchainError::InvalidAddress);
+        }
+
+        let token_client = token::Client::new(&env, &token);
+        let balance = token_client.balance(&env.current_contract_address());
+        if balance <= 0 {
+            return 0;
+        }
+
+        token_client.transfer(&env.current_contract_address(), &recipient, &balance);
+        env.storage()
+            .instance()
+            .extend_ttl(shared_types::ttl::LEDGER_TTL_THRESHOLD, shared_types::ttl::LEDGER_TTL_EXTEND_TO);
+
+        env.events().publish(
+            (Symbol::new(&env, "untracked_balance_swept"),),
+            (admin, token, balance, recipient),
+        );
+
+        balance
     }
 
     /// Propose an escrow contract address. Admin only; it takes effect after
