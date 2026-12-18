@@ -201,5 +201,3 @@ impl SettlementContract {
             .unwrap_or_else(|| panic_with_error!(&env, TrustchainError::NoPendingContractChange));
         if env.ledger().timestamp() < pending.activates_at {
             panic_with_error!(&env, TrustchainError::Con
-
-/* … truncated 3779 chars — edit only what you need near the top … */
